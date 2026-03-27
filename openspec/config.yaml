@@ -1,0 +1,54 @@
+schema: spec-driven
+
+context: |
+  Project: Test Management / Attendance Management System (portfolio-ready MVP)
+
+  Tech stack:
+  - Frontend: React + TypeScript + Vite
+  - Backend: Express + TypeScript + Prisma
+  - Database: PostgreSQL
+  - Infra: Docker Compose + pgAdmin
+  - Testing: Vitest (backend), Playwright (frontend)
+
+  Architecture and boundaries:
+  - Route guards and auth flow are centered in frontend/src/App.tsx.
+  - Shared API and session logic are in frontend/src/lib/api.ts and frontend/src/lib/auth.ts.
+  - Backend route mounting is in backend/src/app.ts.
+  - Auth/RBAC is middleware-first: requireAuth, requirePasswordUpdated, requireRole.
+  - Data model source of truth is backend/prisma/schema.prisma.
+
+  Domain and behavior:
+  - Roles: ADMIN and USER.
+  - Core workflows: clock-in/out, leave/overtime request and approvals, delegation notifications.
+  - Password policies include first-login password change and reset-token workflow.
+  - Attendance lateness supports per-user schedule override (id: user:<id>) with default fallback.
+
+  Project conventions:
+  - Keep changes minimal and scoped; avoid broad refactors unless requested.
+  - Use centralized frontend API error mapping via getApiErrorMessage.
+  - On 401, clear local session and redirect to login.
+  - Backend TypeScript uses ESM imports with .js extension in source imports.
+  - Prefer idempotent migration/seed patterns (upsert) for local recovery.
+
+  Common pitfalls:
+  - Docker bind mounts with /app/node_modules volume can make runtime dependencies stale.
+  - After dependency changes in containers, run docker compose exec backend npm install and restart.
+  - After Prisma schema changes in containerized dev, run docker compose exec backend npx prisma generate.
+
+rules:
+  proposal:
+    - Clearly separate goals, non-goals, and rollout scope.
+    - Prioritize user-visible value and operational risks.
+    - Keep wording concise and implementation-agnostic.
+  design:
+    - Reference concrete files/components that will change.
+    - Preserve current middleware-first auth/RBAC architecture.
+    - Explicitly call out data model or migration impact when schema changes are involved.
+  specs:
+    - Write requirements as testable SHALL statements with concrete scenarios.
+    - Reflect current role and workflow constraints (ADMIN/USER, two-level approvals).
+    - Avoid introducing behavior that conflicts with existing auth/session conventions.
+  tasks:
+    - Break into small, verifiable steps with clear file-level targets.
+    - Include validation tasks (build/tests) for frontend and backend when relevant.
+    - Keep task order implementation-first: schema/backend, then frontend, then verification.

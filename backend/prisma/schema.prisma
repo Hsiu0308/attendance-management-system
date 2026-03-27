@@ -1,0 +1,129 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RoleName {
+  ADMIN
+  USER
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model User {
+  id            String            @id @default(uuid())
+  email         String            @unique
+  name          String
+  passwordHash  String
+  mustChangePassword Boolean      @default(false)
+  role          RoleName          @default(USER)
+  isActive      Boolean           @default(true)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  attendance    AttendanceRecord[]
+  leaveRequests LeaveRequest[]
+  overtime      OvertimeRequest[]
+  delegations   Delegation[]      @relation("Delegator")
+  delegatedToMe Delegation[]      @relation("Delegate")
+  resetTokens   PasswordResetToken[]
+}
+
+model AttendanceRecord {
+  id        String   @id @default(uuid())
+  userId    String
+  dateKey   String
+  clockInAt DateTime
+  clockOutAt DateTime?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model LeaveType {
+  id        String   @id @default(uuid())
+  code      String   @unique
+  name      String
+  createdAt DateTime @default(now())
+  requests  LeaveRequest[]
+}
+
+model LeaveRequest {
+  id          String        @id @default(uuid())
+  userId      String
+  leaveTypeId String
+  startAt     DateTime
+  endAt       DateTime
+  reason      String
+  status      RequestStatus @default(PENDING)
+  level       Int           @default(1)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  leaveType   LeaveType     @relation(fields: [leaveTypeId], references: [id])
+}
+
+model OvertimeRequest {
+  id        String        @id @default(uuid())
+  userId    String
+  startAt   DateTime
+  endAt     DateTime
+  reason    String
+  status    RequestStatus @default(PENDING)
+  level     Int           @default(1)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Delegation {
+  id          String   @id @default(uuid())
+  delegatorId String
+  delegateId  String
+  startAt     DateTime
+  endAt       DateTime
+  createdAt   DateTime @default(now())
+  delegator   User     @relation("Delegator", fields: [delegatorId], references: [id], onDelete: Cascade)
+  delegate    User     @relation("Delegate", fields: [delegateId], references: [id], onDelete: Cascade)
+}
+
+model PasswordResetToken {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  actorId   String?
+  action    String
+  payload   String
+  createdAt DateTime @default(now())
+}
+
+model NotificationLog {
+  id          String   @id @default(uuid())
+  recipient   String
+  subject     String
+  status      String
+  error       String?
+  createdAt   DateTime @default(now())
+}
+
+model WorkSchedule {
+  id         String   @id
+  workStart  String
+  workEnd    String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}

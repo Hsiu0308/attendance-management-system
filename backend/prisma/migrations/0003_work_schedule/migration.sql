@@ -1,0 +1,8 @@
+CREATE TABLE IF NOT EXISTS "WorkSchedule" (
+  "id" TEXT NOT NULL,
+  "workStart" TEXT NOT NULL,
+  "workEnd" TEXT NOT NULL,
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" TIMESTAMP(3) NOT NULL,
+  CONSTRAINT "WorkSchedule_pkey" PRIMARY KEY ("id")
+);

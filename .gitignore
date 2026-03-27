@@ -1,0 +1,37 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Environment files
+.env
+.env.local
+
+# Build outputs
+dist/
+frontend/dist/
+backend/dist/
+
+# Test outputs
+coverage/
+playwright-report/
+test-results/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Generated artifacts
+backend/generated/
+
+# OS / editor
+.DS_Store
+.vscode/*.log
+
+# Keep spec and AI workspace instructions under version control
+!openspec/
+!openspec/**
+!.github/
+!.github/copilot-instructions.md

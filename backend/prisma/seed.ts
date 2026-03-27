@@ -41,6 +41,18 @@ async function main() {
       workEnd: "18:00",
     },
   });
+
+  await prisma.missedAttendancePolicy.upsert({
+    where: { id: "default" },
+    update: {},
+    create: {
+      id: "default",
+      submissionWindowDays: 3,
+      monthlyQuota: 2,
+      requireEvidence: false,
+      autoApproveMaxIn30Days: 1,
+    },
+  });
 }
 
 main()

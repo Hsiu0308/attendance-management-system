@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import api from "../lib/api";
+import { Link } from "react-router-dom";
+import { attendanceApi } from "../lib/api";
 import { getApiErrorMessage } from "../lib/feedback";
 
 type AttendanceRecord = {
@@ -23,30 +24,31 @@ export default function AttendancePage() {
         "Current session already clocked in": "你目前還有未下班的打卡紀錄，請先下班打卡。",
         "Already clocked out": "今天已經下班打卡。",
         "Clock-in record not found": "尚未上班打卡，無法下班打卡。",
+        "Clock-in record not found. Submit missed attendance adjustment.": "找不到上班打卡，請到補打卡頁送出補登申請。",
       },
     });
   }
 
-  async function loadHistory() {
-    const response = await api.get("/api/attendance/history");
-    setRecords(response.data);
+  async function loadData() {
+    const historyRes = await attendanceApi.history();
+    setRecords(historyRes.data);
   }
 
   useEffect(() => {
-    loadHistory();
+    loadData();
   }, []);
 
   async function clockIn() {
     setError("");
     setMessage("");
     try {
-      const response = await api.post("/api/attendance/clock-in");
+      const response = await attendanceApi.clockIn();
       setMessage(
         response.data.isLate
           ? `上班打卡成功，${response.data.reminder}`
           : "上班打卡成功，今日準時"
       );
-      await loadHistory();
+      await loadData();
     } catch (err) {
       setError(getErrorMessage(err));
     }
@@ -56,9 +58,9 @@ export default function AttendancePage() {
     setError("");
     setMessage("");
     try {
-      await api.post("/api/attendance/clock-out");
+      await attendanceApi.clockOut();
       setMessage("下班打卡成功");
-      await loadHistory();
+      await loadData();
     } catch (err) {
       setError(getErrorMessage(err));
     }
@@ -67,6 +69,11 @@ export default function AttendancePage() {
   return (
     <div className="card">
       <h1>打卡</h1>
+      <p className="muted">
+        補打卡已移到獨立頁面，請到
+        <Link className="quick-link" to="/attendance/missed">補打卡</Link>
+        申請。
+      </p>
       <div className="row">
         <button onClick={clockIn}>上班打卡</button>
         <button onClick={clockOut}>下班打卡</button>

@@ -208,3 +208,142 @@ describe("approval and role constraints", () => {
     await prisma.user.delete({ where: { id: admin.id } });
   });
 });
+
+describe("missed attendance workflow", () => {
+  it("auto-approves eligible missed clock-out requests and updates attendance", async () => {
+    const { user } = await createUser(RoleName.USER);
+    const token = signAuthToken({ userId: user.id, role: "USER" });
+    const dateKey = new Date().toISOString().slice(0, 10);
+
+    const attendance = await prisma.attendanceRecord.create({
+      data: {
+        userId: user.id,
+        dateKey,
+        clockInAt: new Date(Date.now() - 1000 * 60 * 60),
+      },
+    });
+
+    const submitRes = await request(app)
+      .post("/api/attendance/missed-requests")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        dateKey,
+        missingType: "CLOCK_OUT",
+        reason: "忘記下班打卡",
+        requestedClockOutAt: new Date().toISOString(),
+      });
+
+    expect(submitRes.status).toBe(201);
+    expect(submitRes.body.status).toBe("APPROVED");
+
+    const refreshedAttendance = await prisma.attendanceRecord.findUnique({ where: { id: attendance.id } });
+    expect(refreshedAttendance?.clockOutAt).not.toBeNull();
+
+    await prisma.attendanceAuditEvent.deleteMany({ where: { requestId: submitRes.body.id } });
+    await prisma.missedAttendanceRequest.deleteMany({ where: { userId: user.id } });
+    await prisma.attendanceRecord.deleteMany({ where: { userId: user.id } });
+    await prisma.user.delete({ where: { id: user.id } });
+  });
+
+  it("routes request to pending approval and allows admin decision", async () => {
+    const { user } = await createUser(RoleName.USER);
+    const { user: admin } = await createUser(RoleName.ADMIN);
+    const userToken = signAuthToken({ userId: user.id, role: "USER" });
+    const adminToken = signAuthToken({ userId: admin.id, role: "ADMIN" });
+    const dateKey = new Date().toISOString().slice(0, 10);
+
+    await prisma.missedAttendancePolicy.upsert({
+      where: { id: `user:${user.id}` },
+      update: {
+        autoApproveMaxIn30Days: 0,
+      },
+      create: {
+        id: `user:${user.id}`,
+        submissionWindowDays: 3,
+        monthlyQuota: 2,
+        requireEvidence: false,
+        autoApproveMaxIn30Days: 0,
+      },
+    });
+
+    await prisma.attendanceRecord.create({
+      data: {
+        userId: user.id,
+        dateKey,
+        clockInAt: new Date(Date.now() - 1000 * 60 * 60),
+      },
+    });
+
+    const submitRes = await request(app)
+      .post("/api/attendance/missed-requests")
+      .set("Authorization", `Bearer ${userToken}`)
+      .send({
+        dateKey,
+        missingType: "CLOCK_OUT",
+        reason: "需要主管核准",
+        requestedClockOutAt: new Date().toISOString(),
+      });
+
+    expect(submitRes.status).toBe(201);
+    expect(submitRes.body.status).toBe("PENDING_APPROVAL");
+
+    const forbiddenPendingRes = await request(app)
+      .get("/api/attendance/missed-requests/pending")
+      .set("Authorization", `Bearer ${userToken}`);
+    expect(forbiddenPendingRes.status).toBe(403);
+
+    const pendingRes = await request(app)
+      .get("/api/attendance/missed-requests/pending")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(pendingRes.status).toBe(200);
+    expect(Array.isArray(pendingRes.body)).toBe(true);
+
+    const decisionRes = await request(app)
+      .post(`/api/attendance/missed-requests/${submitRes.body.id}/decision`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ approve: true, decisionNote: "同意補登" });
+    expect(decisionRes.status).toBe(200);
+    expect(decisionRes.body.status).toBe("APPROVED");
+
+    await prisma.attendanceAuditEvent.deleteMany({ where: { requestId: submitRes.body.id } });
+    await prisma.missedAttendanceRequest.deleteMany({ where: { userId: user.id } });
+    await prisma.missedAttendancePolicy.deleteMany({ where: { id: `user:${user.id}` } });
+    await prisma.attendanceRecord.deleteMany({ where: { userId: user.id } });
+    await prisma.user.delete({ where: { id: admin.id } });
+    await prisma.user.delete({ where: { id: user.id } });
+  });
+});
+
+describe("regression guards", () => {
+  it("keeps attendance history endpoint auth-protected and response-compatible", async () => {
+    const { user } = await createUser(RoleName.USER);
+    const token = signAuthToken({ userId: user.id, role: "USER" });
+    const dateKey = new Date().toISOString().slice(0, 10);
+
+    await prisma.attendanceRecord.create({
+      data: {
+        userId: user.id,
+        dateKey,
+        clockInAt: new Date(Date.now() - 1000 * 60 * 60),
+        clockOutAt: new Date(),
+      },
+    });
+
+    const unauthorizedRes = await request(app).get("/api/attendance/history");
+    expect(unauthorizedRes.status).toBe(401);
+
+    const authorizedRes = await request(app)
+      .get("/api/attendance/history")
+      .set("Authorization", `Bearer ${token}`);
+    expect(authorizedRes.status).toBe(200);
+    expect(Array.isArray(authorizedRes.body)).toBe(true);
+    expect(authorizedRes.body.length).toBeGreaterThan(0);
+    expect(authorizedRes.body[0]).toHaveProperty("id");
+    expect(authorizedRes.body[0]).toHaveProperty("dateKey");
+    expect(authorizedRes.body[0]).toHaveProperty("clockInAt");
+    expect(authorizedRes.body[0]).toHaveProperty("clockOutAt");
+
+    await prisma.attendanceRecord.deleteMany({ where: { userId: user.id } });
+    await prisma.user.delete({ where: { id: user.id } });
+  });
+});

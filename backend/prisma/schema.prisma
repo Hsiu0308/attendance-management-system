@@ -18,6 +18,18 @@ enum RequestStatus {
   REJECTED
 }
 
+enum MissingAttendanceType {
+  CLOCK_IN
+  CLOCK_OUT
+}
+
+enum MissedAttendanceStatus {
+  SUBMITTED
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+}
+
 model User {
   id            String            @id @default(uuid())
   email         String            @unique
@@ -31,6 +43,9 @@ model User {
   attendance    AttendanceRecord[]
   leaveRequests LeaveRequest[]
   overtime      OvertimeRequest[]
+  missedAttendanceRequests MissedAttendanceRequest[] @relation("MissedAttendanceRequester")
+  missedAttendanceDecisions MissedAttendanceRequest[] @relation("MissedAttendanceDecider")
+  attendanceAuditEvents AttendanceAuditEvent[]
   delegations   Delegation[]      @relation("Delegator")
   delegatedToMe Delegation[]      @relation("Delegate")
   resetTokens   PasswordResetToken[]
@@ -44,6 +59,9 @@ model AttendanceRecord {
   clockOutAt DateTime?
   createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  missedAttendanceRequests MissedAttendanceRequest[]
+
+  @@index([userId, dateKey])
 }
 
 model LeaveType {
@@ -126,4 +144,53 @@ model WorkSchedule {
   workEnd    String
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
+}
+
+model MissedAttendancePolicy {
+  id                      String   @id
+  submissionWindowDays    Int      @default(3)
+  monthlyQuota            Int      @default(2)
+  requireEvidence         Boolean  @default(false)
+  autoApproveMaxIn30Days  Int      @default(1)
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+}
+
+model MissedAttendanceRequest {
+  id                  String                @id @default(uuid())
+  userId              String
+  attendanceRecordId  String?
+  dateKey             String
+  missingType         MissingAttendanceType
+  reason              String
+  evidenceNote        String?
+  requestedClockInAt  DateTime?
+  requestedClockOutAt DateTime?
+  status              MissedAttendanceStatus @default(SUBMITTED)
+  matchedPolicy       Json?
+  decidedById         String?
+  decisionNote        String?
+  decidedAt           DateTime?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+  user                User                  @relation("MissedAttendanceRequester", fields: [userId], references: [id], onDelete: Cascade)
+  attendanceRecord    AttendanceRecord?     @relation(fields: [attendanceRecordId], references: [id], onDelete: SetNull)
+  decidedBy           User?                 @relation("MissedAttendanceDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  auditEvents         AttendanceAuditEvent[]
+
+  @@index([userId, dateKey])
+  @@index([status, createdAt])
+}
+
+model AttendanceAuditEvent {
+  id               String                 @id @default(uuid())
+  requestId        String
+  actorId          String?
+  action           String
+  payload          Json?
+  createdAt        DateTime               @default(now())
+  request          MissedAttendanceRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  actor            User?                   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([requestId, createdAt])
 }

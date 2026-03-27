@@ -38,10 +38,13 @@ export default function Layout() {
           </NavLink>
 
           <p className="nav-group-title">上班區</p>
-          <NavLink to="/attendance" onClick={closeMenu}>
+          <NavLink to="/attendance" end onClick={closeMenu}>
             打卡
           </NavLink>
-          <NavLink to="/records" onClick={closeMenu}>
+          <NavLink to="/attendance/missed" onClick={closeMenu}>
+            補打卡
+          </NavLink>
+          <NavLink to="/records" end onClick={closeMenu}>
             紀錄中心
           </NavLink>
 

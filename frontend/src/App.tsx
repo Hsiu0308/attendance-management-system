@@ -8,6 +8,7 @@ import ChangePasswordPage from "./pages/ChangePasswordPage";
 import ResetPasswordPage from "./pages/ResetPasswordPage";
 import DashboardPage from "./pages/DashboardPage";
 import AttendancePage from "./pages/AttendancePage";
+import MissedAttendancePage from "./pages/MissedAttendancePage";
 import LeavePage from "./pages/LeavePage";
 import OvertimePage from "./pages/OvertimePage";
 import ApprovalsPage from "./pages/ApprovalsPage";
@@ -93,6 +94,7 @@ export default function App() {
       >
         <Route index element={<DashboardPage />} />
         <Route path="attendance" element={<AttendancePage />} />
+        <Route path="attendance/missed" element={<MissedAttendancePage />} />
         <Route path="leave" element={<LeavePage />} />
         <Route path="overtime" element={<OvertimePage />} />
         <Route

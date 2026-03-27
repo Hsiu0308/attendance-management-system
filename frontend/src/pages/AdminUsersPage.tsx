@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import api from "../lib/api";
+import api, { adminSettingsApi } from "../lib/api";
 import { getApiErrorMessage } from "../lib/feedback";
 
 type User = {
@@ -11,6 +11,13 @@ type User = {
   workStart: string;
   workEnd: string;
   hasCustomWorkHours: boolean;
+};
+
+type MissedAttendancePolicy = {
+  submissionWindowDays: number;
+  monthlyQuota: number;
+  requireEvidence: boolean;
+  autoApproveMaxIn30Days: number;
 };
 
 export default function AdminUsersPage() {
@@ -25,6 +32,20 @@ export default function AdminUsersPage() {
   const [onboardingUrl, setOnboardingUrl] = useState("");
   const [temporaryPassword, setTemporaryPassword] = useState("");
   const [workHoursDrafts, setWorkHoursDrafts] = useState<Record<string, { workStart: string; workEnd: string }>>({});
+  const [selectedPolicyUserId, setSelectedPolicyUserId] = useState("");
+  const [defaultPolicyDraft, setDefaultPolicyDraft] = useState<MissedAttendancePolicy>({
+    submissionWindowDays: 3,
+    monthlyQuota: 2,
+    requireEvidence: false,
+    autoApproveMaxIn30Days: 1,
+  });
+  const [userPolicyDraft, setUserPolicyDraft] = useState<MissedAttendancePolicy>({
+    submissionWindowDays: 3,
+    monthlyQuota: 2,
+    requireEvidence: false,
+    autoApproveMaxIn30Days: 1,
+  });
+  const [userPolicyIsOverride, setUserPolicyIsOverride] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
@@ -44,7 +65,21 @@ export default function AdminUsersPage() {
 
   useEffect(() => {
     loadUsers();
+    void loadDefaultPolicy();
   }, []);
+
+  async function loadDefaultPolicy() {
+    const response = await adminSettingsApi.getMissedAttendancePolicy();
+    const policy = response.data.policy as MissedAttendancePolicy;
+    setDefaultPolicyDraft(policy);
+  }
+
+  async function loadUserPolicy(userId: string) {
+    const response = await adminSettingsApi.getMissedAttendancePolicy(userId);
+    const policy = response.data.policy as MissedAttendancePolicy;
+    setUserPolicyDraft(policy);
+    setUserPolicyIsOverride(Boolean(response.data.isOverride));
+  }
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -200,6 +235,41 @@ export default function AdminUsersPage() {
     }
   }
 
+  async function saveDefaultPolicy() {
+    setError("");
+    setMessage("");
+    try {
+      await adminSettingsApi.updateMissedAttendancePolicy(defaultPolicyDraft);
+      setMessage("已更新系統預設的忘記打卡規則。");
+      await loadDefaultPolicy();
+      if (selectedPolicyUserId) {
+        await loadUserPolicy(selectedPolicyUserId);
+      }
+    } catch (requestError) {
+      setError(getApiErrorMessage(requestError, "更新預設補登規則失敗。"));
+    }
+  }
+
+  async function saveUserPolicy() {
+    if (!selectedPolicyUserId) {
+      setError("請先選擇一位使用者再儲存覆寫規則。");
+      return;
+    }
+
+    setError("");
+    setMessage("");
+    try {
+      await adminSettingsApi.updateMissedAttendancePolicy({
+        userId: selectedPolicyUserId,
+        ...userPolicyDraft,
+      });
+      setMessage("已更新此使用者的忘記打卡覆寫規則。");
+      await loadUserPolicy(selectedPolicyUserId);
+    } catch (requestError) {
+      setError(getApiErrorMessage(requestError, "更新使用者覆寫規則失敗。"));
+    }
+  }
+
   return (
     <div className="card">
       <h1>使用者管理</h1>
@@ -307,6 +377,153 @@ export default function AdminUsersPage() {
           ))}
         </tbody>
       </table>
+
+      <h2>忘記打卡規則設定</h2>
+      <div className="card">
+        <h3>系統預設規則</h3>
+        <div className="row">
+          <label>
+            可補登天數
+            <input
+              type="number"
+              min={0}
+              value={defaultPolicyDraft.submissionWindowDays}
+              onChange={(event) =>
+                setDefaultPolicyDraft((prev) => ({
+                  ...prev,
+                  submissionWindowDays: Number(event.target.value),
+                }))
+              }
+            />
+          </label>
+          <label>
+            每月補登上限
+            <input
+              type="number"
+              min={0}
+              value={defaultPolicyDraft.monthlyQuota}
+              onChange={(event) =>
+                setDefaultPolicyDraft((prev) => ({
+                  ...prev,
+                  monthlyQuota: Number(event.target.value),
+                }))
+              }
+            />
+          </label>
+          <label>
+            30 天內自動核准上限
+            <input
+              type="number"
+              min={0}
+              value={defaultPolicyDraft.autoApproveMaxIn30Days}
+              onChange={(event) =>
+                setDefaultPolicyDraft((prev) => ({
+                  ...prev,
+                  autoApproveMaxIn30Days: Number(event.target.value),
+                }))
+              }
+            />
+          </label>
+          <label>
+            需佐證
+            <input
+              type="checkbox"
+              checked={defaultPolicyDraft.requireEvidence}
+              onChange={(event) =>
+                setDefaultPolicyDraft((prev) => ({
+                  ...prev,
+                  requireEvidence: event.target.checked,
+                }))
+              }
+            />
+          </label>
+        </div>
+        <button type="button" onClick={saveDefaultPolicy}>儲存預設規則</button>
+
+        <h3>使用者覆寫規則</h3>
+        <div className="row">
+          <label>
+            選擇使用者
+            <select
+              value={selectedPolicyUserId}
+              onChange={async (event) => {
+                const userId = event.target.value;
+                setSelectedPolicyUserId(userId);
+                if (userId) {
+                  await loadUserPolicy(userId);
+                }
+              }}
+            >
+              <option value="">請選擇</option>
+              {activeUsers.map((user) => (
+                <option key={user.id} value={user.id}>
+                  {user.name} ({user.email})
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="form-hint">{userPolicyIsOverride ? "目前使用個人覆寫規則" : "目前沿用系統預設規則"}</span>
+        </div>
+
+        <div className="row">
+          <label>
+            可補登天數
+            <input
+              type="number"
+              min={0}
+              value={userPolicyDraft.submissionWindowDays}
+              onChange={(event) =>
+                setUserPolicyDraft((prev) => ({
+                  ...prev,
+                  submissionWindowDays: Number(event.target.value),
+                }))
+              }
+            />
+          </label>
+          <label>
+            每月補登上限
+            <input
+              type="number"
+              min={0}
+              value={userPolicyDraft.monthlyQuota}
+              onChange={(event) =>
+                setUserPolicyDraft((prev) => ({
+                  ...prev,
+                  monthlyQuota: Number(event.target.value),
+                }))
+              }
+            />
+          </label>
+          <label>
+            30 天內自動核准上限
+            <input
+              type="number"
+              min={0}
+              value={userPolicyDraft.autoApproveMaxIn30Days}
+              onChange={(event) =>
+                setUserPolicyDraft((prev) => ({
+                  ...prev,
+                  autoApproveMaxIn30Days: Number(event.target.value),
+                }))
+              }
+            />
+          </label>
+          <label>
+            需佐證
+            <input
+              type="checkbox"
+              checked={userPolicyDraft.requireEvidence}
+              onChange={(event) =>
+                setUserPolicyDraft((prev) => ({
+                  ...prev,
+                  requireEvidence: event.target.checked,
+                }))
+              }
+            />
+          </label>
+        </div>
+        <button type="button" onClick={saveUserPolicy} disabled={!selectedPolicyUserId}>儲存使用者覆寫規則</button>
+      </div>
     </div>
   );
 }

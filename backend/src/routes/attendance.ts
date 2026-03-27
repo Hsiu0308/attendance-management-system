@@ -1,8 +1,11 @@
 import { Router } from "express";
 import { z } from "zod";
+import { MissedAttendanceStatus, MissingAttendanceType } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
+import { applyApprovedAdjustmentWithDb, evaluateMissedAttendanceRequest } from "../lib/missed-attendance-policy.js";
 
 const router = Router();
+const dateKeyRegex = /^\d{4}-\d{2}-\d{2}$/;
 
 function dateKeyOf(date: Date): string {
   return date.toISOString().slice(0, 10);
@@ -76,7 +79,12 @@ router.post("/clock-out", async (req, res) => {
   });
 
   if (!record) {
-    return res.status(404).json({ message: "Clock-in record not found" });
+    return res.status(409).json({
+      message: "Clock-in record not found. Submit missed attendance adjustment.",
+      adjustmentEligible: true,
+      missingType: MissingAttendanceType.CLOCK_IN,
+      dateKey: dateKeyOf(now),
+    });
   }
   if (record.clockOutAt) {
     return res.status(409).json({ message: "Already clocked out" });
@@ -85,6 +93,195 @@ router.post("/clock-out", async (req, res) => {
   const updated = await prisma.attendanceRecord.update({
     where: { id: record.id },
     data: { clockOutAt: now },
+  });
+
+  return res.json(updated);
+});
+
+router.post("/missed-requests", async (req, res) => {
+  const schema = z.object({
+    dateKey: z.string().regex(dateKeyRegex),
+    missingType: z.nativeEnum(MissingAttendanceType),
+    reason: z.string().trim().min(1).max(500),
+    evidenceNote: z.string().trim().max(1000).optional(),
+    requestedClockInAt: z.string().datetime().optional(),
+    requestedClockOutAt: z.string().datetime().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ message: "Invalid payload" });
+  }
+
+  const userId = req.auth!.userId;
+  const payload = parsed.data;
+  const attendanceRecord = await prisma.attendanceRecord.findFirst({
+    where: {
+      userId,
+      dateKey: payload.dateKey,
+    },
+    orderBy: { clockInAt: "desc" },
+  });
+
+  if (payload.missingType === MissingAttendanceType.CLOCK_OUT && !attendanceRecord) {
+    return res.status(400).json({ message: "Missing clock-out requires an existing clock-in record" });
+  }
+
+  const evaluation = await evaluateMissedAttendanceRequest({
+    db: prisma,
+    userId,
+    dateKey: payload.dateKey,
+    missingType: payload.missingType,
+    evidenceNote: payload.evidenceNote,
+  });
+
+  if (!evaluation.matchedPolicy.submittedWithinWindow) {
+    return res.status(400).json({ message: "Submission window expired" });
+  }
+
+  const created = await prisma.$transaction(async (tx) => {
+    const request = await tx.missedAttendanceRequest.create({
+      data: {
+        userId,
+        attendanceRecordId: attendanceRecord?.id,
+        dateKey: payload.dateKey,
+        missingType: payload.missingType,
+        reason: payload.reason,
+        evidenceNote: payload.evidenceNote,
+        requestedClockInAt: payload.requestedClockInAt ? new Date(payload.requestedClockInAt) : undefined,
+        requestedClockOutAt: payload.requestedClockOutAt ? new Date(payload.requestedClockOutAt) : undefined,
+        status: evaluation.status,
+        matchedPolicy: evaluation.matchedPolicy,
+        decisionNote: evaluation.status === MissedAttendanceStatus.APPROVED ? "Auto-approved by policy" : null,
+        decidedAt: evaluation.status === MissedAttendanceStatus.APPROVED ? new Date() : null,
+      },
+    });
+
+    await tx.attendanceAuditEvent.createMany({
+      data: [
+        {
+          requestId: request.id,
+          actorId: userId,
+          action: "submitted",
+          payload: {
+            missingType: payload.missingType,
+            dateKey: payload.dateKey,
+          },
+        },
+        {
+          requestId: request.id,
+          actorId: userId,
+          action: "policy_evaluated",
+          payload: evaluation.matchedPolicy,
+        },
+      ],
+    });
+
+    if (request.status === MissedAttendanceStatus.APPROVED) {
+      await applyApprovedAdjustmentWithDb(tx, request);
+      await tx.attendanceAuditEvent.create({
+        data: {
+          requestId: request.id,
+          actorId: userId,
+          action: "auto_approved",
+          payload: {
+            decisionNote: "Auto-approved by policy",
+          },
+        },
+      });
+    }
+
+    return request;
+  });
+
+  return res.status(201).json(created);
+});
+
+router.get("/missed-requests", async (req, res) => {
+  const userId = req.auth!.userId;
+  const requests = await prisma.missedAttendanceRequest.findMany({
+    where: { userId },
+    include: {
+      auditEvents: {
+        orderBy: { createdAt: "asc" },
+      },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  return res.json(requests);
+});
+
+router.get("/missed-requests/pending", async (req, res) => {
+  if (req.auth?.role !== "ADMIN") {
+    return res.status(403).json({ message: "Forbidden" });
+  }
+
+  const requests = await prisma.missedAttendanceRequest.findMany({
+    where: { status: MissedAttendanceStatus.PENDING_APPROVAL },
+    include: {
+      user: {
+        select: { id: true, name: true, email: true },
+      },
+      auditEvents: {
+        orderBy: { createdAt: "asc" },
+      },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+  return res.json(requests);
+});
+
+router.post("/missed-requests/:id/decision", async (req, res) => {
+  if (req.auth?.role !== "ADMIN") {
+    return res.status(403).json({ message: "Forbidden" });
+  }
+
+  const schema = z.object({
+    approve: z.boolean(),
+    decisionNote: z.string().trim().min(1).max(500),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ message: "Invalid payload" });
+  }
+
+  const request = await prisma.missedAttendanceRequest.findUnique({ where: { id: req.params.id } });
+  if (!request) {
+    return res.status(404).json({ message: "Request not found" });
+  }
+  if (request.status !== MissedAttendanceStatus.PENDING_APPROVAL) {
+    return res.status(409).json({ message: "Request is not pending approval" });
+  }
+
+  const status = parsed.data.approve ? MissedAttendanceStatus.APPROVED : MissedAttendanceStatus.REJECTED;
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const next = await tx.missedAttendanceRequest.update({
+      where: { id: request.id },
+      data: {
+        status,
+        decisionNote: parsed.data.decisionNote,
+        decidedById: req.auth!.userId,
+        decidedAt: new Date(),
+      },
+    });
+
+    if (status === MissedAttendanceStatus.APPROVED) {
+      await applyApprovedAdjustmentWithDb(tx, next);
+    }
+
+    await tx.attendanceAuditEvent.create({
+      data: {
+        requestId: request.id,
+        actorId: req.auth!.userId,
+        action: status === MissedAttendanceStatus.APPROVED ? "approved" : "rejected",
+        payload: {
+          decisionNote: parsed.data.decisionNote,
+        },
+      },
+    });
+
+    return next;
   });
 
   return res.json(updated);
@@ -114,9 +311,24 @@ router.get("/history", async (req, res) => {
 
   const records = await prisma.attendanceRecord.findMany({
     where,
+    include: {
+      missedAttendanceRequests: {
+        orderBy: { createdAt: "desc" },
+        take: 1,
+      },
+    },
     orderBy: { clockInAt: "desc" },
   });
-  return res.json(records);
+  return res.json(
+    records.map((record) => {
+      const latestRequest = record.missedAttendanceRequests[0] ?? null;
+      return {
+        ...record,
+        adjustmentEligible: record.clockOutAt === null,
+        adjustmentStatus: latestRequest?.status ?? null,
+      };
+    })
+  );
 });
 
 router.get("/all", async (req, res) => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import api from "../lib/api";
+import api, { attendanceApi } from "../lib/api";
 import { getApiErrorMessage } from "../lib/feedback";
 import { getStoredUser } from "../lib/auth";
 
@@ -8,7 +8,23 @@ type AttendanceRecord = {
   dateKey: string;
   clockInAt: string;
   clockOutAt: string | null;
+  adjustmentEligible?: boolean;
+  adjustmentStatus?: string | null;
   user?: { name: string; email: string };
+};
+
+type MissedAttendanceRecord = {
+  id: string;
+  dateKey: string;
+  missingType: "CLOCK_IN" | "CLOCK_OUT";
+  status: string;
+  reason: string;
+  createdAt: string;
+  auditEvents?: Array<{
+    id: string;
+    action: string;
+    createdAt: string;
+  }>;
 };
 
 type LeaveRecord = {
@@ -44,6 +60,7 @@ export default function RecordsPage({ scope }: RecordsPageProps) {
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [leaveRecords, setLeaveRecords] = useState<LeaveRecord[]>([]);
   const [overtimeRecords, setOvertimeRecords] = useState<OvertimeRecord[]>([]);
+  const [missedAttendanceRecords, setMissedAttendanceRecords] = useState<MissedAttendanceRecord[]>([]);
   const [keyword, setKeyword] = useState("");
   const [leaveStatus, setLeaveStatus] = useState("ALL");
   const [overtimeStatus, setOvertimeStatus] = useState("ALL");
@@ -57,11 +74,17 @@ export default function RecordsPage({ scope }: RecordsPageProps) {
     const leavePath = isAdminView ? "/api/leave/all" : "/api/leave/mine";
     const overtimePath = isAdminView ? "/api/overtime/all" : "/api/overtime/mine";
 
-    Promise.all([api.get(attendancePath), api.get(leavePath), api.get(overtimePath)])
-      .then(([attendanceRes, leaveRes, overtimeRes]) => {
+    Promise.all([
+      api.get(attendancePath),
+      api.get(leavePath),
+      api.get(overtimePath),
+      isAdminView ? Promise.resolve({ data: [] }) : attendanceApi.listMissedRequests(),
+    ])
+      .then(([attendanceRes, leaveRes, overtimeRes, missedRes]) => {
         setAttendance(attendanceRes.data);
         setLeaveRecords(leaveRes.data);
         setOvertimeRecords(overtimeRes.data);
+        setMissedAttendanceRecords(missedRes.data);
         setAttendancePage(1);
         setLeavePage(1);
         setOvertimePage(1);
@@ -182,6 +205,7 @@ export default function RecordsPage({ scope }: RecordsPageProps) {
             <th>日期</th>
             <th>上班</th>
             <th>下班</th>
+            <th>補登</th>
             {isAdminView ? <th>人員</th> : null}
           </tr>
         </thead>
@@ -191,6 +215,7 @@ export default function RecordsPage({ scope }: RecordsPageProps) {
               <td>{record.dateKey}</td>
               <td>{new Date(record.clockInAt).toLocaleString()}</td>
               <td>{record.clockOutAt ? new Date(record.clockOutAt).toLocaleString() : "-"}</td>
+              <td>{record.adjustmentStatus ?? (record.adjustmentEligible ? "可補登" : "-")}</td>
               {isAdminView ? <td>{record.user?.name ?? record.user?.email ?? "-"}</td> : null}
             </tr>
           ))}
@@ -256,6 +281,36 @@ export default function RecordsPage({ scope }: RecordsPageProps) {
         () => setOvertimePage((page) => Math.max(1, page - 1)),
         () => setOvertimePage((page) => Math.min(overtimeTotalPages, page + 1))
       )}
+
+      {!isAdminView ? (
+        <>
+          <h2>忘記打卡補登紀錄</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>日期</th>
+                <th>類型</th>
+                <th>狀態</th>
+                <th>原因</th>
+                <th>時間軸</th>
+              </tr>
+            </thead>
+            <tbody>
+              {missedAttendanceRecords.map((record) => (
+                <tr key={record.id}>
+                  <td>{record.dateKey}</td>
+                  <td>{record.missingType === "CLOCK_IN" ? "缺上班卡" : "缺下班卡"}</td>
+                  <td>{record.status}</td>
+                  <td>{record.reason}</td>
+                  <td>
+                    {(record.auditEvents ?? []).map((event) => `${event.action}(${new Date(event.createdAt).toLocaleString()})`).join(" -> ") || "-"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      ) : null}
     </div>
   );
 }
